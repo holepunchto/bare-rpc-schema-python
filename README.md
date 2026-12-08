@@ -134,7 +134,7 @@ It throws a `SchemaError` from `bare-rpc-schema` when the schema cannot be expre
 
 ## Tests
 
-The tests run a Python program with the generated module against the JavaScript generator of `bare-rpc-schema`, so they need Python 3.10 or later with `bare-rpc` and `compact-encoding` installed. When `bare-rpc-python` and `compact-encoding-python` are checked out next to this module, the tests use those instead.
+The tests run a Python program with the generated module against the JavaScript generator of `bare-rpc-schema`, so they need Python 3.10 or later with `bare-rpc` and `compact-encoding` installed.
 
 ## License
 

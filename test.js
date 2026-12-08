@@ -177,16 +177,10 @@ const fixture = path.join(__dirname, 'test', 'fixtures', 'interop')
 
 const python = process.platform === 'win32' ? 'python' : 'python3'
 
-// Checkouts of the Python ports next to this one stand in for the installed ones, until they are
-// released with what the generated code needs.
-const ports = ['bare-rpc-python', 'compact-encoding-python']
-  .map((name) => path.join(__dirname, '..', name, 'src'))
-  .filter((dir) => fs.existsSync(dir))
-
-let built = null
+let built = false
 
 function buildFixture() {
-  if (built) return built
+  if (built) return
 
   const { source } = generate(schema)
 
@@ -198,15 +192,14 @@ function buildFixture() {
 
   if (result.status !== 0) throw new Error('Compiling the fixture failed\n' + result.stderr)
 
-  built = [fixture, ...ports].join(path.delimiter)
-
-  return built
+  built = true
 }
 
 function start(t, handlers = null) {
+  buildFixture()
+
   const child = spawn(python, [path.join(fixture, 'main.py')], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, PYTHONPATH: buildFixture() }
+    stdio: ['pipe', 'pipe', 'inherit']
   })
 
   const stream = new Duplex({
