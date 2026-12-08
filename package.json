@@ -1,6 +1,6 @@
 {
   "name": "bare-rpc-schema-python",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Python code generation for bare-rpc-schema",
   "exports": {
     "./package": "./package.json",
