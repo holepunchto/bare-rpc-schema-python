@@ -1,0 +1,43 @@
+{
+  "name": "bare-rpc-schema-python",
+  "version": "0.0.0",
+  "description": "Python code generation for bare-rpc-schema",
+  "exports": {
+    "./package": "./package.json",
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "scripts": {
+    "format": "prettier --write . && lunte --fix",
+    "lint": "prettier --check . && lunte",
+    "test": "brittle-node test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/holepunchto/bare-rpc-schema-python.git"
+  },
+  "author": "Holepunch",
+  "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/holepunchto/bare-rpc-schema-python/issues"
+  },
+  "homepage": "https://github.com/holepunchto/bare-rpc-schema-python#readme",
+  "dependencies": {
+    "bare-rpc-schema": "^0.1.0"
+  },
+  "devDependencies": {
+    "bare-rpc": "^2.2.0",
+    "bare-stream": "^2.6.0",
+    "brittle": "^4.5.0",
+    "compact-encoding": "^3.0.0",
+    "lunte": "^1.8.6",
+    "prettier": "^3.9.10",
+    "prettier-config-holepunch": "^2.0.0"
+  }
+}
