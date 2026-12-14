@@ -113,12 +113,35 @@ test('Python calls JavaScript', { timeout: 600000 }, async (t) => {
     async *hostShout(values) {
       for await (const value of values) yield value.toUpperCase()
     },
-    hostNote: (n) => notes.push(n)
+    hostNote: (n) => notes.push(n),
+    blobs: {
+      put: (blob) => Buffer.from(blob.data).toString('hex'),
+      index: {
+        get: (key) => key.length
+      }
+    }
   })
 
   await host.run()
 
   t.alike(notes, [7])
+})
+
+test('namespaces route to their own handlers', { timeout: 600000 }, async (t) => {
+  const { host } = start(t)
+
+  host.blobs.changed('a')
+
+  let notes = []
+  while (notes.length < 1) notes = await host.default()
+
+  t.alike(notes, ['a'])
+
+  await host.swap()
+
+  t.is(await host.blobs.name(), 'swapped')
+  t.is(await host.blobs.index.name(), 'index')
+  t.alike(await host.default(), ['a'])
 })
 
 test('names that clash in Python', (t) => {
@@ -152,6 +175,20 @@ test('names that clash in Python', (t) => {
     /RESERVED_NAME/
   )
   t.exception(() => generate(build((s) => s.request('rpc', { server: 'bundle' }))), /RESERVED_NAME/)
+  t.exception(
+    () =>
+      generate(
+        build((s) => {
+          s.struct('blobs-blob', fields)
+          s.use('blobs', (s) => s.struct('blob', fields))
+        })
+      ),
+    /DUPLICATE_NAME/
+  )
+  t.exception(
+    () => generate(build((s) => s.use('handle', (s) => s.request('put', { server: 'bundle' })))),
+    /RESERVED_NAME/
+  )
 })
 
 test('only the roles given are declared', (t) => {

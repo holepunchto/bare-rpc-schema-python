@@ -35,7 +35,7 @@ fs.writeFileSync('app/schema.py', source)
 
 The module needs Python 3.10 or later.
 
-`generate.className(role)` returns the name of the class that the module declares for `role`. Its handlers are of the class named `<className>Handlers`.
+`generate.className(role)` returns the name of the class that the module declares for `role`. Its handlers are of the class named `<className>Handlers`. It also gives the name of a type, such as `BlobsBlob` for `blobs/blob`.
 
 ## Roles
 
@@ -64,11 +64,40 @@ bundle = Bundle(transport, Handlers())
 
 `Host(transport, handlers=None, **options)` starts the session. The `options` are passed on to `bare_rpc.RPC`, such as `max_frame_size` and `on_error`. The `rpc` attribute is that `bare_rpc.RPC`, to close the session or wait for it to end. The session must be created while an event loop is running.
 
-`handle(handlers)` replaces the handlers as a whole.
+`handle(handlers)` replaces the handlers. Those of a namespace are kept unless `handlers` has them, as described in [Namespaces](#namespaces).
 
 The handlers are a class with a method for each command that the role serves. Override the methods of the commands to handle. A request whose method is not overridden is rejected with the code `UNKNOWN_COMMAND`, and an event whose method is not overridden is dropped.
 
 A handler gets the data of the command, if any, and then the `IncomingRequest` or `IncomingEvent`. A handler of a request returns the data of the reply. An exception raised by a handler of a request rejects the request with its message, and with its `code` and `errno` attributes if it has them. An exception raised by a handler of an event fails the session.
+
+## Namespaces
+
+A namespace of the schema, such as `blobs` of `schema.use('blobs', ...)`, becomes an attribute of the role class, named in snake case. It is an object of its own class, with a method for each command that the role sends in it, its own `rpc` and `handle(handlers)`, and an attribute for each namespace within it:
+
+```python
+await host.blobs.put(BlobsBlob(data=b"hello"))
+
+count = await host.blobs.index.count()
+```
+
+Its class is named after the role and the namespace in Pascal case, such as `HostBlobs` for `blobs` and `HostBlobsIndex` for `blobs/index`, and its handlers are of the class named `<class>Handlers`, such as `HostBlobsHandlers`. The handlers of a role or namespace have an attribute for each namespace within it, which holds the handlers of that namespace:
+
+```python
+class BlobsHandlers(HostBlobsHandlers):
+    async def changed(self, data, event):
+        print(data)
+
+
+class Handlers(HostHandlers):
+    blobs = BlobsHandlers()
+
+
+host = Host(transport, Handlers())
+```
+
+`handle(handlers)` replaces the handlers of the commands in its own namespace, and of each namespace within it whose attribute in `handlers` is not `None`. It keeps the handlers of the other namespaces. A module can therefore be given `host.blobs` and call `host.blobs.handle(...)` without touching the rest.
+
+The namespaces of a type are words of its name, such as `BlobsBlob` for the type `blobs/blob`.
 
 ## Commands
 
@@ -128,8 +157,8 @@ Names that are Python keywords get a trailing underscore, such as `from_` for `f
 
 It throws a `SchemaError` from `bare-rpc-schema` when the schema cannot be expressed in Python:
 
-- `RESERVED_NAME`: A command is named `rpc` or `handle`, or a field starts with two underscores, which Python mangles.
-- `DUPLICATE_NAME`: Two types, roles or classes of variant branches have the same name in Python, such as a role `bundle` and a type `bundle-handlers`, or a struct `shape-circle` and the branch `circle` of a variant `shape`. Or two values of an enum or branches of a variant have the same name, such as `a-b` and `a_b`. Or two fields have the same name, such as `from` and `from_`.
+- `RESERVED_NAME`: A command or namespace is named `rpc` or `handle`, or a field starts with two underscores, which Python mangles.
+- `DUPLICATE_NAME`: Two types, roles, namespaces or classes of variant branches have the same name in Python, such as a role `bundle` and a type `bundle-handlers`, a type `blobs-blob` and a type `blobs/blob`, or a struct `shape-circle` and the branch `circle` of a variant `shape`. Or two values of an enum or branches of a variant have the same name, such as `a-b` and `a_b`. Or two fields have the same name, such as `from` and `from_`.
 - `INVALID_NAME`: A value of an enum or branch of a variant has no letters or digits.
 
 ## Tests

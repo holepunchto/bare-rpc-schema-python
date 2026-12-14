@@ -3,8 +3,11 @@ import sys
 
 from bare_rpc import StreamTransport
 from schema import (
+    BlobsBlob,
     Everything,
     Guest,
+    GuestBlobsHandlers,
+    GuestBlobsIndexHandlers,
     GuestHandlers,
     Left,
     Mode,
@@ -73,13 +76,39 @@ async def check(guest):
         "Mode",
     )
 
+    expect(await guest.blobs.put(BlobsBlob(data=b"ab")) == "6162", "blobs.put")
+    expect(await guest.blobs.index.get("abc") == 3, "blobs.index.get")
+
     await guest.host_note(7)
+
+
+class BlobsHandlers(GuestBlobsHandlers):
+    def __init__(self, notes):
+        self.notes = notes
+        self.index = IndexHandlers()
+
+    async def changed(self, data, event):
+        self.notes.append(data)
+
+    async def name(self, request):
+        return "blobs"
+
+
+class SwappedBlobsHandlers(GuestBlobsHandlers):
+    async def name(self, request):
+        return "swapped"
+
+
+class IndexHandlers(GuestBlobsIndexHandlers):
+    async def name(self, request):
+        return "index"
 
 
 class Handlers(GuestHandlers):
     def __init__(self):
         self.guest = None
         self.notes = []
+        self.blobs = BlobsHandlers(self.notes)
 
     async def count(self, data, request):
         for i in range(data):
@@ -112,6 +141,9 @@ class Handlers(GuestHandlers):
 
     async def sum(self, values, request):
         return sum([value async for value in values])
+
+    async def swap(self, request):
+        self.guest.blobs.handle(SwappedBlobsHandlers())
 
 
 async def main():

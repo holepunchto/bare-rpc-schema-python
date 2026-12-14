@@ -25,7 +25,8 @@ declare function generate(schema: Schema, opts?: GenerateOptions): Generated
 declare namespace generate {
   /**
    * The name of the class that the generated module declares for `role`. Its handlers are of the
-   * class named `<className>Handlers`.
+   * class named `<className>Handlers`. It also gives the name of a type, such as `BlobsBlob` for
+   * `blobs/blob`.
    */
   function className(role: string): string
 
