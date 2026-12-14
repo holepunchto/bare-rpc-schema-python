@@ -1,6 +1,6 @@
 const SchemaError = require('bare-rpc-schema/errors')
 
-// A command of these names would clash with the members of a role class.
+// A command or namespace of these names would clash with the members of a role or namespace class.
 const reservedMembers = new Set(['handle', 'rpc'])
 
 const keywords = new Set([
@@ -109,6 +109,12 @@ class _Optional:
         raise _c.CompactError("Invalid optional value")
 
 
+def _handle(namespace, handlers, name):
+    nested = getattr(handlers, name, None)
+    if nested is not None:
+        namespace.handle(nested)
+
+
 def _unknown(command):
     return _bare_rpc.RPCRemoteError(f"Unknown command {command}", "UNKNOWN_COMMAND", 0)
 
@@ -214,7 +220,9 @@ module.exports = function generate(schema, opts = {}) {
   for (const type of json.types) blocks.push(generateType(type, names), generateCodec(type, names))
 
   for (const role of roles) {
-    blocks.push(generateHandlers(json, role, names), generateClass(json, role, names))
+    const tree = treeOf(json, role)
+
+    blocks.push(...generateHandlers(tree, role, [], names), ...generateClasses(tree, role, names))
   }
 
   blocks.push(runtime)
@@ -386,11 +394,17 @@ function construct(name, fields, names) {
   return `${name}(\n${indent(args.join(',\n'), 4)},\n)`
 }
 
-function generateHandlers(json, role, names) {
-  const name = names.roleName(role) + 'Handlers'
-  const served = json.commands.filter((command) => command.server === role)
+function generateHandlers(tree, role, path, names) {
+  const name = names.levelName(role, path) + 'Handlers'
+  const where = path.length === 0 ? '' : ` in the namespace '${path.join('/')}'`
 
-  const methods = served.map((command) => {
+  const attributes = [...tree.namespaces.keys()].map((namespace) => {
+    const handlers = names.levelName(role, [...path, namespace]) + 'Handlers'
+
+    return `    ${names.namespaceOf(namespace)}: ${handlers} | None = None`
+  })
+
+  const methods = tree.served.map((command) => {
     const member = names.memberOf(command)
     const params = handlerParams(command, names)
 
@@ -404,17 +418,32 @@ function generateHandlers(json, role, names) {
     return `    ${def} ${member}(${params}) -> ${result}:\n        raise _unknown(request.command)`
   })
 
-  const body = methods.length === 0 ? '' : '\n\n' + methods.join('\n\n')
+  const nested =
+    attributes.length === 0
+      ? ''
+      : `
 
-  return `\
+    The attribute of each namespace holds its handlers. Leave it \`\`None\`\` to keep the handlers
+    that the namespace has.`
+
+  const body = [attributes.join('\n'), ...methods].filter((part) => part !== '')
+
+  const source = `\
 class ${name}:
-    """The handlers of the commands that the role '${role}' serves.
+    """The handlers of the commands that the role '${role}' serves${where}.
 
     Override the methods of the commands to handle. A request whose method is not overridden is
     rejected with the code \`\`UNKNOWN_COMMAND\`\`, and an event whose method is not overridden is
-    dropped.
-    """${body}
+    dropped.${nested}
+    """${body.map((part) => '\n\n' + part).join('')}
 `
+
+  return [
+    source,
+    ...[...tree.namespaces].flatMap(([namespace, nested]) =>
+      generateHandlers(nested, role, [...path, namespace], names)
+    )
+  ]
 }
 
 function handlerParams(command, names) {
@@ -448,28 +477,29 @@ function handlerResult(command, names) {
   return response.stream ? `_abc.AsyncIterable[${type}]` : type
 }
 
-function generateClass(json, role, names) {
-  const name = names.roleName(role)
-  const served = json.commands.filter((command) => command.server === role)
-  const sent = json.commands.filter((command) => command.client === role)
+function generateClasses(tree, role, names) {
+  const name = names.levelName(role, [])
 
-  const requests = served
-    .filter((command) => command.kind === 'request')
-    .map((command) => `case ${command.id}:\n${indent(generateRoute(command, names), 4)}`)
+  const cases = (kind, route) =>
+    tree.all
+      .filter((command) => command.server === role && command.kind === kind)
+      .map((command) => {
+        const level = ['self', ...command.path.map((namespace) => names.namespaceOf(namespace))]
 
-  const events = served
-    .filter((command) => command.kind === 'event')
-    .map((command) => {
-      const args = command.data
-        ? `_c.decode(${codecOf(command.data, names)}, event.data), event`
-        : 'event'
+        return `case ${command.id}:\n    handlers = ${level.join('.')}._handlers\n${indent(route(command), 4)}`
+      })
 
-      return `case ${command.id}:\n    await handlers.${names.memberOf(command)}(${args})`
-    })
+  const requests = cases('request', (command) => generateRoute(command, names))
 
-  const methods = sent.map((command) => indent(generateMethod(command, names), 4))
+  const events = cases('event', (command) => {
+    const args = command.data
+      ? `_c.decode(${codecOf(command.data, names)}, event.data), event`
+      : 'event'
 
-  return `\
+    return `await handlers.${names.memberOf(command)}(${args})`
+  })
+
+  const root = `\
 class ${name}:
     """One side of a session as the role '${role}', over \`\`transport\`\`.
 
@@ -483,27 +513,107 @@ class ${name}:
         handlers: ${name}Handlers | None = None,
         **options: _typing.Any,
     ) -> None:
-        self._handlers = handlers if handlers is not None else ${name}Handlers()
+        self._handlers = ${name}Handlers()
         self.rpc = _bare_rpc.RPC(
             transport, on_request=self._request, on_event=self._event, **options
         )
+${namespaceFields(tree, role, [], names)}
+        if handlers is not None:
+            self.handle(handlers)
 
-    def handle(self, handlers: ${name}Handlers) -> None:
-        """Replace the handlers as a whole."""
-        self._handlers = handlers
+${handleMethod(tree, name, names)}
 
     async def _request(self, request: _bare_rpc.IncomingRequest) -> None:
-        handlers = self._handlers
-
         match request.command:
 ${indent([...requests, 'case _:\n    raise _unknown(request.command)'].join('\n'), 12)}
 
     async def _event(self, event: _bare_rpc.IncomingEvent) -> None:
-        handlers = self._handlers
-
         match event.command:
 ${indent([...events, 'case _:\n    pass'].join('\n'), 12)}
-${methods.map((method) => '\n' + method).join('')}`
+${methodsOf(tree, names)}`
+
+  return [root, ...namespaceClasses(tree, role, [], names)]
+}
+
+function namespaceClasses(tree, role, path, names) {
+  return [...tree.namespaces].flatMap(([namespace, nested]) => {
+    const inner = [...path, namespace]
+    const name = names.levelName(role, inner)
+
+    const source = `\
+class ${name}:
+    """The commands of the namespace '${inner.join('/')}' as the role '${role}'."""
+
+    def __init__(self, rpc: _bare_rpc.RPC) -> None:
+        self._handlers = ${name}Handlers()
+        self.rpc = rpc
+${namespaceFields(nested, role, inner, names)}
+${handleMethod(nested, name, names)}
+${methodsOf(nested, names)}`
+
+    return [source, ...namespaceClasses(nested, role, inner, names)]
+  })
+}
+
+function namespaceFields(tree, role, path, names) {
+  return [...tree.namespaces.keys()]
+    .map((namespace) => {
+      const name = names.levelName(role, [...path, namespace])
+
+      return `        self.${names.namespaceOf(namespace)} = ${name}(self.rpc)\n`
+    })
+    .join('')
+}
+
+function handleMethod(tree, name, names) {
+  const nested = [...tree.namespaces.keys()].map((namespace) => {
+    const member = names.namespaceOf(namespace)
+
+    return `\n        _handle(self.${member}, handlers, ${literal(member)})`
+  })
+
+  const doc =
+    nested.length === 0
+      ? 'Replace the handlers as a whole.'
+      : 'Replace the handlers, and those of each namespace that ``handlers`` has.'
+
+  return `\
+    def handle(self, handlers: ${name}Handlers) -> None:
+        """${doc}"""
+        self._handlers = handlers${nested.join('')}`
+}
+
+function methodsOf(tree, names) {
+  return tree.sent.map((command) => '\n' + indent(generateMethod(command, names), 4)).join('')
+}
+
+// The commands that a role serves and sends, grouped by their namespaces. Each command is given
+// the path of its namespace.
+function treeOf(json, role) {
+  const root = { served: [], sent: [], namespaces: new Map(), all: [] }
+
+  for (const command of json.commands) {
+    if (command.server !== role && command.client !== role) continue
+
+    const path = command.name.split('/').slice(0, -1)
+
+    let tree = root
+
+    for (const namespace of path) {
+      if (!tree.namespaces.has(namespace)) {
+        tree.namespaces.set(namespace, { served: [], sent: [], namespaces: new Map() })
+      }
+
+      tree = tree.namespaces.get(namespace)
+    }
+
+    const entry = { ...command, path }
+
+    tree[command.server === role ? 'served' : 'sent'].push(entry)
+    root.all.push(entry)
+  }
+
+  return root
 }
 
 function generateRoute(command, names) {
@@ -647,15 +757,36 @@ class Names {
     for (const role of roles) {
       claim(this.roleName(role), `Role '${role}'`)
       claim(this.roleName(role) + 'Handlers', `The handlers of role '${role}'`)
+
+      const claimNamespaces = (tree, path) => {
+        for (const [namespace, nested] of tree.namespaces) {
+          const inner = [...path, namespace]
+          const name = this.levelName(role, inner)
+          const owner = `namespace '${inner.join('/')}' of role '${role}'`
+
+          claim(name, `The ${owner}`)
+          claim(name + 'Handlers', `The handlers of ${owner}`)
+          claimNamespaces(nested, inner)
+        }
+      }
+
+      claimNamespaces(treeOf(json, role), [])
     }
 
     for (const command of json.commands) {
-      const name = snake(command.name)
+      const parts = command.name.split('/')
 
-      if (reservedMembers.has(name)) {
-        throw SchemaError.RESERVED_NAME(
-          `Command '${command.name}' is named '${name}' in Python, which is reserved`
-        )
+      for (const [i, part] of parts.entries()) {
+        const name = snake(part)
+
+        if (reservedMembers.has(name)) {
+          const what = i === parts.length - 1 ? 'Command' : 'Namespace'
+          const full = parts.slice(0, i + 1).join('/')
+
+          throw SchemaError.RESERVED_NAME(
+            `${what} '${full}' is named '${name}' in Python, which is reserved`
+          )
+        }
       }
     }
   }
@@ -668,6 +799,15 @@ class Names {
     return escape(pascal(role))
   }
 
+  // The name of the class of a role, or of a namespace of it.
+  levelName(role, path) {
+    return escape(pascal(role) + path.map(pascal).join(''))
+  }
+
+  namespaceOf(namespace) {
+    return escape(snake(namespace))
+  }
+
   caseOf(type, value) {
     return this.cases.get(type.name).get(value)
   }
@@ -677,7 +817,7 @@ class Names {
   }
 
   memberOf(command) {
-    return escape(snake(command.name))
+    return escape(snake(command.name.slice(command.name.lastIndexOf('/') + 1)))
   }
 
   // Composite codecs are built once, at the end of the module, as each costs an object to build.
@@ -820,9 +960,10 @@ function snake(name) {
   return name.replace(/-/g, '_')
 }
 
+// Namespaces are words of the name too, so that a type such as `blobs/blob` is `BlobsBlob`.
 function pascal(name) {
   return name
-    .split('-')
+    .split(/[-/]/)
     .map((part) => part[0].toUpperCase() + part.slice(1))
     .join('')
 }

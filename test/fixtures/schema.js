@@ -89,5 +89,20 @@ schema.request('host-shout', {
   response: { stream: 'string' }
 })
 schema.event('host-note', { server: 'host', data: 'uint' })
+schema.request('swap', { server: 'guest' })
+
+schema.use('blobs', (schema) => {
+  const [host, guest] = schema.roles
+
+  schema.struct('blob', [{ name: 'data', type: 'buffer' }])
+  schema.request('put', { server: host, request: 'blob', response: 'string' })
+  schema.request('name', { server: guest, response: 'string' })
+  schema.event('changed', { server: guest, data: 'string' })
+
+  schema.use('index', (schema) => {
+    schema.request('get', { server: host, request: 'string', response: 'uint' })
+    schema.request('name', { server: guest, response: 'string' })
+  })
+})
 
 module.exports = schema
